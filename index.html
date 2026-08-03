@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NZ Rental Tax Tracker - 新西兰租金税务记录</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">NZ</span>
+      <div>
+        <h1>租金税务记录</h1>
+        <p>IRD 财政年度报表 · 个人出租物业</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="exportCsvBtn" class="btn btn-secondary" type="button">导出 CSV</button>
+      <button id="backupBtn" class="btn btn-secondary" type="button">备份 JSON</button>
+      <button id="importBtn" class="btn btn-primary" type="button">导入文件</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="block">
+        <div class="section-head">
+          <h2>记录一笔</h2>
+          <span id="formStateLabel" class="state-label">新记录</span>
+        </div>
+        <form id="entryForm" autocomplete="off">
+          <input type="hidden" id="editId">
+          <div class="field">
+            <label for="entryDate">日期</label>
+            <input type="date" id="entryDate" required>
+          </div>
+          <div class="field">
+            <label for="entryProperty">物业</label>
+            <select id="entryProperty" required></select>
+          </div>
+          <div class="field">
+            <label for="entryCategory">类别</label>
+            <select id="entryCategory" required></select>
+          </div>
+          <div id="rentWeeksFields" class="rent-weeks-fields hidden">
+            <div class="field">
+              <label for="entryWeeks">覆盖周数</label>
+              <input type="number" id="entryWeeks" min="1" step="1" value="1">
+            </div>
+            <div class="field">
+              <label for="entryWeeklyRent">每周租金（NZD）</label>
+              <input type="number" id="entryWeeklyRent" min="0" step="0.01">
+            </div>
+            <p class="hint">总金额自动按「周数 × 周租金」计算；如需手动输入总金额，可清空每周租金。</p>
+          </div>
+          <div class="field">
+            <label for="entryAmount" id="amountLabel">金额（NZD）</label>
+            <input type="number" id="entryAmount" min="0" step="0.01" required>
+          </div>
+          <div id="loanFields" class="loan-fields hidden">
+            <div class="field">
+              <label for="entryInterest">其中利息（可抵扣）</label>
+              <input type="number" id="entryInterest" min="0" step="0.01" value="0">
+            </div>
+            <div class="field">
+              <label for="entryInterestPct">利息可抵扣比例（%）</label>
+              <input type="number" id="entryInterestPct" min="0" max="100" step="1" value="100">
+            </div>
+            <p class="hint">IRD 利息抵扣规则：住宅出租贷款利息目前可全额抵扣。</p>
+          </div>
+          <div id="pctFields" class="pct-fields hidden">
+            <div class="field">
+              <label for="entryDeductiblePct">抵扣比例（%）</label>
+              <input type="number" id="entryDeductiblePct" min="0" max="100" step="0.01" value="47.06">
+            </div>
+            <p class="hint">按房屋分摊比例计算（例如自住带副宅按面积折算），将自动应用到该笔费用中。</p>
+          </div>
+          <div class="field">
+            <label for="entryPayee">收款方 / 银行流水号</label>
+            <input type="text" id="entryPayee" placeholder="可选">
+          </div>
+          <div class="field">
+            <label for="entryDescription">说明</label>
+            <textarea id="entryDescription" rows="2" placeholder="例如：年度地税总额、房屋保险、水管维修"></textarea>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">保存记录</button>
+            <button class="btn btn-secondary" id="cancelEdit" type="button" hidden>取消编辑</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="block">
+        <div class="section-head">
+          <h2>税务设置</h2>
+        </div>
+        <div class="field">
+          <label for="marginalRate">个人边际税率（%）</label>
+          <input type="number" id="marginalRate" min="0" max="100" step="0.5" value="30">
+        </div>
+        <div class="field">
+          <label for="defaultDeductiblePct">房屋费用分摊比例（%）</label>
+          <input type="number" id="defaultDeductiblePct" min="0" max="100" step="0.01" value="47.06">
+        </div>
+        <p class="hint">在此设置全局默认分摊比例（如 47.06%），新录入的地税、保险、维修、贷款利息等费用将自动按此比例折算。</p>
+        <label class="check-row">
+          <input type="checkbox" id="ringFenceToggle" checked>
+          <span>适用租金亏损圈围（ring-fencing）</span>
+        </label>
+        <p class="hint">默认适用；出租亏损将结转抵扣未来出租收入。</p>
+      </section>
+
+      <section class="block">
+        <div class="section-head">
+          <h2>物业</h2>
+        </div>
+        <div class="inline-add">
+          <input type="text" id="propertyName" placeholder="物业名称或地址" maxlength="80">
+          <button class="btn btn-secondary" id="addPropertyBtn" type="button">添加</button>
+        </div>
+        <div id="propertyList" class="property-list"></div>
+      </section>
+
+      <section class="block rules-block">
+        <div class="section-head">
+          <h2>IRD 要点</h2>
+        </div>
+        <ul>
+          <li>新西兰个人税年：4月1日至次年3月31日。</li>
+          <li>租金在收到时计入当年收入；费用在产生当年抵扣[cite: 1]。</li>
+          <li>地税、保险、维修和贷款利息按分摊比例抵扣[cite: 1]。</li>
+          <li>贷款本金、资本性装修和个人用途部分不可抵扣[cite: 1]。</li>
+          <li>住宅出租亏损通常被圈围，只能抵减未来的出租收入[cite: 1]。</li>
+        </ul>
+      </section>
+    </aside>
+
+    <section class="content">
+      <div class="report-top">
+        <div>
+          <h2 id="fyLabel">2025/26 财年</h2>
+          <p id="fyRange">2025-04-01 至 2026-03-31</p>
+        </div>
+        <div class="fy-nav">
+          <button class="btn btn-secondary" id="fyPrevBtn" type="button">上一财年</button>
+          <button class="btn btn-secondary" id="fyTodayBtn" type="button">当前财年</button>
+          <button class="btn btn-secondary" id="fyNextBtn" type="button">下一财年</button>
+          <button class="btn btn-secondary" id="exportReportBtn" type="button">导出本财年报表</button>
+        </div>
+      </div>
+
+      <div class="summary-grid" id="summaryGrid">
+        <div class="summary-item">
+          <span class="summary-label">租金收入</span>
+          <strong id="sumIncome">$0.00</strong>
+        </div>
+        <div class="summary-item">
+          <span class="summary-label">可抵扣支出（含分摊）</span>
+          <strong id="sumDeductible">$0.00</strong>
+        </div>
+        <div class="summary-item">
+          <span class="summary-label">当年利润 / 亏损</span>
+          <strong id="sumNet">$0.00</strong>
+        </div>
+        <div class="summary-item">
+          <span class="summary-label">年初结转亏损</span>
+          <strong id="sumCarried">$0.00</strong>
+        </div>
+        <div class="summary-item">
+          <span class="summary-label">应税租金收入</span>
+          <strong id="sumTaxable">$0.00</strong>
+        </div>
+        <div class="summary-item">
+          <span class="summary-label">预估税款（按边际税率）</span>
+          <strong id="sumTax">$0.00</strong>
+        </div>
+      </div>
+
+      <div class="breakdown-wrap">
+        <div class="section-head">
+          <h2>分类明细</h2>
+        </div>
+        <div class="breakdown-grid" id="breakdownGrid"></div>
+      </div>
+
+      <div class="chart-wrap">
+        <div class="section-head">
+          <h2>月度收支（4月至3月）</h2>
+          <div class="chart-legend">
+            <span><i class="legend-dot income-dot"></i>收入</span>
+            <span><i class="legend-dot expense-dot"></i>可抵扣支出</span>
+          </div>
+        </div>
+        <div id="monthlyChart" class="monthly-chart"></div>
+      </div>
+
+      <div class="table-wrap">
+        <div class="section-head">
+          <h2>本财年记录（支持修改与删除）</h2>
+          <span id="entryCount" class="state-label"></span>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th>物业</th>
+                <th>类别</th>
+                <th>说明 / 收款方</th>
+                <th class="num">原始金额</th>
+                <th class="num">折算可抵扣金额</th>
+                <th class="num">抵扣比例</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="entriesBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="table-wrap all-table-wrap">
+        <div class="section-head">
+          <h2>全部记录（历史汇总）</h2>
+          <span id="allEntryCount" class="state-label"></span>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>财年</th>
+                <th>日期</th>
+                <th>物业</th>
+                <th>类别</th>
+                <th>说明 / 收款方</th>
+                <th class="num">原始金额</th>
+                <th class="num">折算可抵扣金额</th>
+                <th class="num">抵扣比例</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="allEntriesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="importModal" class="modal hidden" aria-hidden="true">
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="importTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="importTitle">导入文件</h2>
+          <p>支持 CSV / TSV / JSON 备份；Excel 文件请先用同目录 import_helper.py 转换[cite: 2]。</p>
+        </div>
+        <button class="icon-btn" id="closeImportBtn" type="button" aria-label="关闭">×</button>
+      </div>
+
+      <div class="dropzone" id="dropzone">
+        <input type="file" id="importFile" accept=".csv,.tsv,.txt,.json" hidden>
+        <p>点击选择文件，或把文件拖到这里</p>
+        <button class="btn btn-secondary" id="chooseFileBtn" type="button">选择文件</button>
+        <button class="btn btn-secondary" id="templateBtn" type="button">下载 CSV 模板</button>
+      </div>
+
+      <div id="importState" class="import-state"></div>
+
+      <div id="mappingArea" class="hidden">
+        <div class="mapping-grid">
+          <div class="field">
+            <label for="mapDate">日期字段</label>
+            <select id="mapDate"></select>
+          </div>
+          <div class="field">
+            <label for="mapAmount">金额字段</label>
+            <select id="mapAmount"></select>
+          </div>
+          <div class="field">
+            <label for="mapCategory">类别字段（可选）</label>
+            <select id="mapCategory"><option value="">自动判断</option></select>
+          </div>
+          <div class="field">
+            <label for="mapDirection">收入/支出方向（可选）</label>
+            <select id="mapDirection"><option value="">自动判断</option></select>
+          </div>
+          <div class="field">
+            <label for="mapDescription">说明字段</label>
+            <select id="mapDescription"></select>
+          </div>
+          <div class="field">
+            <label for="mapProperty">物业字段（可选）</label>
+            <select id="mapProperty"><option value="">默认物业</option></select>
+          </div>
+          <div class="field">
+            <label for="mapPayee">收款方字段（可选）</label>
+            <select id="mapPayee"><option value="">不映射</option></select>
+          </div>
+          <div class="field">
+            <label for="mapWeeks">覆盖周数（可选）</label>
+            <select id="mapWeeks"><option value="">不映射</option></select>
+          </div>
+          <div class="field">
+            <label for="mapWeeklyRent">每周租金（可选）</label>
+            <select id="mapWeeklyRent"><option value="">不映射</option></select>
+          </div>
+          <div class="field">
+            <label for="mapDeductiblePct">抵扣比例（可选）</label>
+            <select id="mapDeductiblePct"><option value="">默认比例</option></select>
+          </div>
+        </div>
+        <p class="hint">系统会按关键词自动归类：租金、地税、保险、维修、利息等。导入后仍可逐条修改[cite: 1, 3]。</p>
+        <div class="preview-wrap">
+          <table id="previewTable">
+            <thead id="previewHead"></thead>
+            <tbody id="previewBody"></tbody>
+          </table>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-primary" id="runImportBtn" type="button">导入到系统</button>
+          <button class="btn btn-secondary" id="cancelImportBtn" type="button">取消</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>
